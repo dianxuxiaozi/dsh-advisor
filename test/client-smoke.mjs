@@ -76,6 +76,8 @@ globalThis.window = {
   addEventListener() {},
   removeEventListener() {},
   localStorage: { getItem: () => null, setItem: () => {} },
+  innerWidth: 1024,
+  innerHeight: 800,
 }
 
 // ----------------------------------------------------------------- fetch log
@@ -233,16 +235,36 @@ assert.ok(
   `the row does not show the saved advisor: ${textOf(rowAfterLoad)}`,
 )
 
-// Open the picker through the row's real click handler.
+// Open the picker through the row's real click handler, passing the row's
+// rectangle the way the browser does — the panel must land there.
 const button = find(rowAfterLoad, element => element.type === 'button')
 assert.ok(button !== undefined, 'the row renders no button')
-button.props.onClick()
+button.props.onClick({
+  currentTarget: { getBoundingClientRect: () => ({ left: 300, top: 700, bottom: 734, width: 280 }) },
+})
 
 const picker = render(Picker, {})
 const pickerText = textOf(picker)
 assert.ok(pickerText.includes('MiniMax-M4 · QwenWork'), 'the picker does not list the catalog')
 assert.ok(pickerText.includes('DeepSeek-V4.1-Flash · QwenWork'), 'the picker lost a model')
 assert.ok(pickerText.includes('关闭顾问'), 'the picker has no off action')
+
+// It must read as the composer menu's second level: a menu card anchored to the
+// row, not a centred dialog.
+const card = find(picker, element => element.props?.className === 'adv-menu')
+assert.ok(card !== undefined, 'the picker does not render a menu card')
+assert.equal(card.props.role, 'menu', 'the card is not a menu')
+assert.ok(String(card.props.style.left).endsWith('px'), 'the card is not positioned horizontally')
+assert.ok(String(card.props.style.bottom).endsWith('px'), 'the card is not anchored to the row')
+// 1024x800 viewport, row at left 300 / bottom 734 / width 280:
+// width = max(280 + 8, 240) capped to 420 -> 288, left = 300 - 4 = 296,
+// bottom = 800 - 734 - 4 = 62.
+assert.equal(card.props.style.left, '296px', `unexpected left: ${card.props.style.left}`)
+assert.equal(card.props.style.width, '288px', `unexpected width: ${card.props.style.width}`)
+assert.equal(card.props.style.bottom, '62px', `unexpected bottom: ${card.props.style.bottom}`)
+const offRow = find(card, element => element.props?.['role'] === 'menuitemradio')
+assert.ok(offRow !== undefined, 'the card has no option rows')
+assert.ok(find(card, element => element.props?.['role'] === 'menuitemradio' && element.props['aria-checked'] === 'false') !== undefined)
 
 // Pick the second model: it must post to the select route.
 const selectButton = find(picker, element => element.type === 'button' && textOf(element).includes('DeepSeek-V4.1-Flash'))

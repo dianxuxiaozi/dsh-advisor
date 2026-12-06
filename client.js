@@ -93,6 +93,8 @@
           groups: [],
           message: null,
           error: null,
+          /** Rect of the menu row that opened the picker; null centres the panel. */
+          anchor: null,
         }
 
         /** @param {object} patch @returns {void} */
@@ -213,9 +215,15 @@
             })
         }
 
-        /** @returns {void} open the picker over the composer. */
-        function openPicker() {
-          setState({ open: true, query: '', error: null })
+        /**
+         * Open the picker where the row was. The panel is positioned from the
+         * row's own rectangle so it lands in the same place as the composer's
+         * model menu and reads as that menu's second level.
+         * @param {object | null} anchor `{ left, bottom, top, width }` in CSS pixels.
+         * @returns {void}
+         */
+        function openPicker(anchor) {
+          setState({ open: true, query: '', error: null, anchor: anchor === undefined ? null : anchor })
           if (!state.loaded) loadAdvisor()
         }
 
@@ -234,43 +242,43 @@
           '.adv-cell-value{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;',
           'white-space:nowrap;text-align:right;color:var(--dsw-alias-label-tertiary)}',
           '.adv-cell-chevron{flex:0 0 auto;width:12px;height:12px;color:var(--dsw-alias-menu-icon,var(--dsw-alias-label-tertiary))}',
-          '.adv-backdrop{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;',
-          'justify-content:center;background:rgba(0,0,0,.42);pointer-events:auto}',
-          '.adv-card{width:460px;max-width:calc(100vw - 32px);padding:18px;border-radius:14px;',
+          // The picker is the composer model menu's second level: same card, same rows.
+          '.adv-scrim{position:fixed;inset:0;z-index:1099;pointer-events:auto}',
+          '.adv-menu{box-sizing:border-box;position:fixed;z-index:1100;pointer-events:auto;display:flex;flex-direction:column;',
+          'overflow:hidden;padding:4px;border:0;border-radius:var(--dsw-radius-lg,12px);',
           'background:var(--dsw-alias-bg-overlay);color:var(--dsw-alias-label-primary);',
-          'border:1px solid var(--dsw-alias-border-l1);box-shadow:0 18px 48px rgba(0,0,0,.32);',
-          'font-size:13px;line-height:1.5;font-family:inherit}',
-          '.adv-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin:0 0 6px}',
-          '.adv-title{font-size:15px;font-weight:600;margin:0}',
-          '.adv-desc{margin:0 0 12px;color:var(--dsw-alias-label-secondary);font-size:12.5px}',
-          '.adv-search{width:100%;box-sizing:border-box;height:32px;padding:0 10px;border-radius:8px;',
-          'border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);',
-          'color:var(--dsw-alias-label-primary);font-size:13px;outline:none;margin:0 0 10px;font-family:inherit}',
-          '.adv-search:focus{border-color:var(--dsw-alias-brand-primary)}',
-          '.adv-list{max-height:320px;overflow:auto;margin:0 -4px;padding:0 4px}',
-          '.adv-group{margin:8px 0 2px;padding:0 4px;color:var(--dsw-alias-label-secondary);font-size:11px;',
-          'letter-spacing:.04em;text-transform:uppercase}',
-          '.adv-item{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;',
-          'min-height:32px;padding:6px 8px;border:none;border-radius:8px;background:transparent;',
-          'color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.3;cursor:pointer;',
-          'text-align:left;font-family:inherit}',
-          '.adv-item:disabled{opacity:.55;cursor:default}',
-          '@media (hover:hover){.adv-item:not(:disabled):hover{background:var(--dsw-alias-bg-layer-2)}}',
-          '.adv-item-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px}',
-          '.adv-item-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-          '.adv-item-detail{color:var(--dsw-alias-label-tertiary);font-size:11.5px;overflow:hidden;',
+          '--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);',
+          'box-shadow:var(--dsw-elevation-prominent,0 18px 48px rgba(0,0,0,.32));',
+          'font-family:inherit;font-size:13px}',
+          '.adv-menu-cap{display:flex;align-items:center;justify-content:space-between;gap:6px;',
+          'padding:6px 7px 2px;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px}',
+          '.adv-menu-reload{padding:0;border:none;background:transparent;color:inherit;',
+          'font:inherit;font-size:11px;cursor:pointer}',
+          '.adv-menu-searchrow{position:relative;flex-shrink:0;margin:2px 0 3px}',
+          '.adv-menu-search{box-sizing:border-box;width:100%;height:auto;padding:5px 7px;border:0;',
+          'border-radius:var(--dsw-radius-md);background:transparent;color:inherit;',
+          'font-family:inherit;font-size:12px;line-height:normal;outline:none}',
+          '.adv-menu-search::placeholder{color:var(--dsw-alias-label-caption)}',
+          '.adv-menu-list{min-height:0;overflow-x:hidden;overflow-y:auto}',
+          '.adv-menu-group{padding:6px 7px 2px;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px}',
+          '.adv-menu-row{box-sizing:border-box;display:flex;align-items:center;gap:6px;width:auto;',
+          'min-width:100%;min-height:34px;padding:5px 7px;border:none;border-radius:var(--dsw-radius-md);',
+          'outline:none;background:transparent;color:inherit;font-family:inherit;font-size:13px;',
+          'text-align:left;cursor:pointer}',
+          '.adv-menu-row:disabled{color:var(--dsw-alias-label-dimmed);cursor:default}',
+          '.adv-menu-row:focus-visible,.adv-menu-row.is-active:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}',
+          '@media (hover:hover){.adv-menu-row:not(:disabled):hover{background:var(--dsw-alias-interactive-bg-hover)}}',
+          '.adv-menu-copy{display:flex;flex:1;flex-direction:column;min-width:0}',
+          '.adv-menu-name{overflow:hidden;font-size:13px;line-height:18px;text-overflow:ellipsis;white-space:nowrap}',
+          '.adv-menu-sub{overflow:hidden;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:15px;',
           'text-overflow:ellipsis;white-space:nowrap}',
-          '.adv-check{flex:0 0 auto;color:var(--dsw-alias-brand-primary);font-size:12px}',
-          '.adv-note{margin:10px 0 0;color:var(--dsw-alias-label-tertiary);font-size:11.5px}',
-          '.adv-error{margin:10px 0 0;color:var(--dsw-alias-state-error-primary);font-size:12.5px}',
-          '.adv-empty{margin:8px 0;color:var(--dsw-alias-label-tertiary);font-size:12.5px}',
-          '.adv-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:14px}',
-          '.adv-btn{height:30px;padding:0 12px;border-radius:8px;font-size:12.5px;cursor:pointer;',
-          'border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-primary);',
-          'font-family:inherit}',
-          '.adv-btn:disabled{opacity:.55;cursor:default}',
-          '.adv-btn-ghost{border-color:transparent;color:var(--dsw-alias-label-secondary);padding:0 6px}',
-          '@media (hover:hover){.adv-btn-ghost:not(:disabled):hover{color:var(--dsw-alias-label-primary)}}',
+          '.adv-menu-check{display:grid;place-items:center;flex:0 0 14px;color:var(--dsw-alias-label-primary)}',
+          '.adv-menu-check svg{width:14px;height:14px}',
+          '.adv-menu-note{padding:4px 7px 2px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}',
+          '.adv-menu-error{margin:2px 3px 3px;padding:6px 7px;border-radius:var(--dsw-radius-md);',
+          'background:var(--dsw-alias-interactive-bg-hover-danger,var(--dsw-alias-bg-layer-2));',
+          'color:var(--dsw-alias-state-error-primary);font-size:11px;line-height:16px}',
+          '.adv-menu-empty{padding:8px 7px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}',
           // Transcript row for one advisor consultation.
           '.adv-tool{display:flex;flex-direction:column;gap:0;margin:2px 0}',
           '.adv-tool-head{display:flex;align-items:center;gap:6px;width:100%;box-sizing:border-box;',
@@ -336,9 +344,16 @@
               title: translate('title'),
               'aria-label': translate('label') + ': ' + value,
               disabled: disabled,
-              onClick: function () {
+              onClick: function (event) {
+                var anchor = null
+                try {
+                  var rect = event.currentTarget.getBoundingClientRect()
+                  anchor = { left: rect.left, bottom: rect.bottom, top: rect.top, width: rect.width }
+                } catch (error) {
+                  anchor = null
+                }
                 if (props !== null && props !== undefined && typeof props.dismiss === 'function') props.dismiss()
-                openPicker()
+                openPicker(anchor)
               },
             },
             h('span', { className: 'adv-cell-label' }, translate('label')),
@@ -346,47 +361,82 @@
             h(IconChevronRight, { size: 12 })))
         }
 
-        /** One selectable model row. */
-        function ModelOption(props) {
-          var active = props.active
-          var detail = props.model.detail
-          return h('button', {
-            type: 'button',
-            className: 'adv-item',
-            disabled: props.busy,
-            onClick: props.onPick,
-          },
-          h('span', { className: 'adv-item-main' },
-            h('span', { className: 'adv-item-name' }, props.model.name),
-            h('span', { className: 'adv-item-detail' }, detail === undefined ? props.groupName : props.groupName + ' · ' + detail)),
-          active ? h('span', { className: 'adv-check', 'aria-hidden': 'true' }, '✓') : null)
+        /** One check mark, matching the model menu's trailing selection marker. */
+        function IconCheck() {
+          return h('svg', {
+            width: 14,
+            height: 14,
+            viewBox: '0 0 16 16',
+            fill: 'none',
+            'aria-hidden': 'true',
+          }, h('path', {
+            d: 'M3.2 8.4 6.3 11.4 12.8 4.9',
+            stroke: 'currentColor',
+            strokeWidth: 1.6,
+            strokeLinecap: 'round',
+            strokeLinejoin: 'round',
+          }))
         }
 
-        /** The picker overlay. */
+        /** One row of the picker; the same rhythm as the model menu's options. */
+        function IconMenuRow(props) {
+          return h('button', {
+            type: 'button',
+            role: 'menuitemradio',
+            'aria-checked': props.active ? 'true' : 'false',
+            className: props.highlighted ? 'adv-menu-row is-active' : 'adv-menu-row',
+            disabled: props.busy,
+            title: props.model === undefined ? undefined : props.model.name,
+            onMouseMove: props.onHover,
+            onFocus: props.onHover,
+            onClick: props.onPick,
+          },
+          h('span', { className: 'adv-menu-copy' },
+            h('span', { className: 'adv-menu-name' }, props.label),
+            props.sub === undefined ? null : h('span', { className: 'adv-menu-sub' }, props.sub)),
+          h('span', { className: 'adv-menu-check' }, props.active ? h(IconCheck) : null))
+        }
+
+        /** The picker panel, drawn where the composer's model menu was. */
         function AdvisorPicker() {
           var snapshot = useAdvisorState()
           var inputRef = react.useRef(null)
+          var cardRef = react.useRef(null)
+          var pair = react.useState(-1)
+          var highlight = pair[0]
+          var setHighlight = pair[1]
+
           react.useEffect(function () {
             if (!snapshot.open) return undefined
             function onKey(event) {
-              if (event.key !== 'Escape') return
-              setState({ open: false, error: null })
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                setState({ open: false, error: null })
+              }
             }
             window.addEventListener('keydown', onKey)
             return function () { window.removeEventListener('keydown', onKey) }
           }, [snapshot.open])
+
           react.useEffect(function () {
-            if (snapshot.open && inputRef.current !== null) {
-              try {
-                inputRef.current.focus()
-              } catch (error) {
-                /* focus is a convenience only */
-              }
+            if (!snapshot.open) return
+            var target = inputRef.current !== null && inputRef.current !== undefined
+              ? inputRef.current
+              : (cardRef.current !== null && cardRef.current !== undefined ? cardRef.current : null)
+            if (target === null) return
+            try {
+              target.focus()
+            } catch (error) {
+              /* focus is a convenience only */
             }
           }, [snapshot.open])
+
           if (!snapshot.open) return null
 
           var query = snapshot.query.trim().toLowerCase()
+          var modelCount = 0
+          for (var gi = 0; gi < snapshot.groups.length; gi += 1) modelCount += snapshot.groups[gi].models.length
+
           var groups = []
           for (var index = 0; index < snapshot.groups.length; index += 1) {
             var group = snapshot.groups[index]
@@ -404,79 +454,152 @@
             if (models.length > 0) groups.push({ id: group.id, name: group.name, models: models })
           }
 
-          var body = []
-          if (snapshot.busy && !snapshot.loaded) {
-            body.push(h('p', { key: 'loading', className: 'adv-empty' }, translate('loading')))
-          } else if (groups.length === 0) {
-            body.push(h('p', { key: 'empty', className: 'adv-empty' },
-              snapshot.message !== null ? snapshot.message : translate('empty')))
+          // A flat action list drives both rendering and arrow-key navigation.
+          var actions = [{ kind: 'off' }]
+          for (var g = 0; g < groups.length; g += 1) {
+            for (var k = 0; k < groups[g].models.length; k += 1) {
+              actions.push({ kind: 'model', provider: groups[g].id, model: groups[g].models[k], groupName: groups[g].name })
+            }
+          }
+
+          function activate(actionIndex) {
+            var action = actions[actionIndex]
+            if (action === undefined) return
+            if (action.kind === 'off') turnOff()
+            else selectAdvisor(action.provider, action.model.id)
+          }
+
+          function onKeyDown(event) {
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              event.preventDefault()
+              var step = event.key === 'ArrowDown' ? 1 : -1
+              var next = highlight < 0 ? (step > 0 ? 0 : actions.length - 1) : highlight + step
+              if (next < 0) next = actions.length - 1
+              if (next >= actions.length) next = 0
+              setHighlight(next)
+              return
+            }
+            if (event.key === 'Enter' && highlight >= 0) {
+              event.preventDefault()
+              activate(highlight)
+            }
+          }
+
+          var anchor = snapshot.anchor
+          var cardStyle
+          if (anchor !== null && anchor !== undefined) {
+            var viewportWidth = window.innerWidth || 1024
+            var viewportHeight = window.innerHeight || 768
+            var width = Math.min(Math.max(anchor.width + 8, 240), 420, viewportWidth - 24)
+            var left = Math.min(Math.max(12, anchor.left - 4), Math.max(12, viewportWidth - width - 12))
+            var bottom = Math.max(12, viewportHeight - anchor.bottom - 4)
+            var maxHeight = Math.min(360, Math.max(180, anchor.bottom - 24))
+            cardStyle = { left: left + 'px', bottom: bottom + 'px', width: width + 'px', maxHeight: maxHeight + 'px' }
           } else {
-            for (var g = 0; g < groups.length; g += 1) {
-              var current = groups[g]
-              body.push(h('div', { key: 'g:' + current.id, className: 'adv-group' }, current.name))
-              for (var k = 0; k < current.models.length; k += 1) {
-                var entry = current.models[k]
-                body.push(h(ModelOption, {
+            cardStyle = {
+              left: '50%',
+              top: '50%',
+              transform: 'translate(-50%, -50%)',
+              width: '380px',
+              maxWidth: 'calc(100vw - 32px)',
+              maxHeight: '60vh',
+            }
+          }
+
+          var body = []
+          body.push(h('div', { className: 'adv-menu-cap', key: 'cap' },
+            h('span', null, translate('title')),
+            snapshot.loaded
+              ? h('button', {
+                type: 'button',
+                className: 'adv-menu-reload',
+                disabled: snapshot.busy,
+                onClick: function () { loadAdvisor() },
+              }, translate('reload'))
+              : null))
+
+          if (modelCount > 10) {
+            body.push(h('div', { className: 'adv-menu-searchrow', key: 'search' },
+              h('input', {
+                ref: inputRef,
+                className: 'adv-menu-search',
+                type: 'text',
+                role: 'searchbox',
+                value: snapshot.query,
+                placeholder: translate('search'),
+                spellCheck: false,
+                onChange: function (event) { setState({ query: event.target.value }); setHighlight(-1) },
+              })))
+          }
+
+          if (snapshot.error !== null) {
+            body.push(h('div', { className: 'adv-menu-error', key: 'err', role: 'alert' }, snapshot.error))
+          }
+
+          var list = []
+          if (snapshot.busy && !snapshot.loaded) {
+            list.push(h('div', { className: 'adv-menu-empty', key: 'loading' }, translate('loading')))
+          } else {
+            list.push(h(IconMenuRow, {
+              key: 'off',
+              label: translate('offItem'),
+              active: !snapshot.enabled,
+              busy: snapshot.busy,
+              highlighted: highlight === 0,
+              onHover: function () { setHighlight(0) },
+              onPick: function () { turnOff() },
+            }))
+            if (groups.length === 0) {
+              list.push(h('div', { className: 'adv-menu-empty', key: 'empty' },
+                snapshot.message !== null ? snapshot.message : translate('empty')))
+            }
+            var actionIndex = 1
+            for (var g2 = 0; g2 < groups.length; g2 += 1) {
+              var current = groups[g2]
+              list.push(h('div', { className: 'adv-menu-group', key: 'g:' + current.id }, current.name))
+              for (var k2 = 0; k2 < current.models.length; k2 += 1) {
+                var entry = current.models[k2]
+                var thisIndex = actionIndex
+                actionIndex += 1
+                list.push(h(IconMenuRow, {
                   key: 'm:' + current.id + '/' + entry.id,
+                  label: entry.name,
+                  sub: entry.detail,
                   model: entry,
-                  groupName: current.name,
                   active: snapshot.enabled && snapshot.provider === current.id && snapshot.model === entry.id,
                   busy: snapshot.busy,
-                  onPick: function (provider, model) {
-                    return function () { selectAdvisor(provider, model) }
-                  }(current.id, entry.id),
+                  highlighted: highlight === thisIndex,
+                  onHover: function (position) {
+                    return function () { setHighlight(position) }
+                  }(thisIndex),
+                  onPick: function (position) {
+                    return function () { activate(position) }
+                  }(thisIndex),
                 }))
               }
             }
           }
 
-          return h('div', {
-            className: 'adv-backdrop',
-            onMouseDown: function (event) {
-              if (event.target === event.currentTarget) setState({ open: false, error: null })
-            },
-          },
-          h('div', {
-            className: 'adv-card',
-            role: 'dialog',
-            'aria-modal': 'true',
-            'aria-label': translate('title'),
-          },
-          h('style', null, CSS),
-          h('div', { className: 'adv-head' },
-            h('h2', { className: 'adv-title' }, translate('title')),
-            h('button', {
-              type: 'button',
-              className: 'adv-btn adv-btn-ghost',
-              disabled: snapshot.busy,
-              onClick: function () { loadAdvisor() },
-            }, translate('reload'))),
-          h('p', { className: 'adv-desc' }, translate('desc')),
-          h('input', {
-            ref: inputRef,
-            className: 'adv-search',
-            type: 'text',
-            value: snapshot.query,
-            placeholder: translate('search'),
-            spellCheck: false,
-            onChange: function (event) { setState({ query: event.target.value }) },
-          }),
-          h('div', { className: 'adv-list' }, body),
-          snapshot.error === null ? null : h('p', { className: 'adv-error', role: 'alert' }, snapshot.error),
-          h('p', { className: 'adv-note' }, translate('hint')),
-          h('div', { className: 'adv-foot' },
-            h('button', {
-              type: 'button',
-              className: 'adv-btn',
-              disabled: snapshot.busy || !snapshot.enabled,
-              onClick: function () { turnOff() },
-            }, translate('offItem')),
-            h('button', {
-              type: 'button',
-              className: 'adv-btn adv-btn-ghost',
-              disabled: snapshot.busy,
-              onClick: function () { setState({ open: false, error: null }) },
-            }, '关闭'))))
+          body.push(h('div', { className: 'adv-menu-list', key: 'list' }, list))
+
+          return h(react.Fragment, null,
+            h('style', { key: 'style' }, CSS),
+            h('div', {
+              key: 'scrim',
+              className: 'adv-scrim',
+              onMouseDown: function () { setState({ open: false, error: null }) },
+            }),
+            h('div', {
+              key: 'menu',
+              ref: cardRef,
+              className: 'adv-menu',
+              role: 'menu',
+              tabIndex: -1,
+              'aria-label': translate('title'),
+              style: cardStyle,
+              onKeyDown: onKeyDown,
+              onMouseDown: function (event) { event.stopPropagation() },
+            }, body))
         }
 
         /** The mark used by the transcript row: two consult bubbles. */
