@@ -21,6 +21,22 @@
         var react = require('react')
         var h = react.createElement
 
+        /**
+         * The shipped model menu portals its own card to `document.body`; ours
+         * does the same so no ancestor of the frame (transform, filter, contain,
+         * overflow, or a lower stacking context) can offset or clip it. A
+         * profile without react-dom degrades to in-place rendering.
+         */
+        var createPortal = null
+        try {
+          var reactDom = require('react-dom')
+          if (reactDom !== null && reactDom !== undefined && typeof reactDom.createPortal === 'function') {
+            createPortal = reactDom.createPortal
+          }
+        } catch (error) {
+          createPortal = null
+        }
+
         /** Only the slot registry is required; everything else is looked up lazily. */
         var inject = ['slots']
 
@@ -582,7 +598,7 @@
 
           body.push(h('div', { className: 'adv-menu-list', key: 'list' }, list))
 
-          return h(react.Fragment, null,
+          var surface = h(react.Fragment, null,
             h('style', { key: 'style' }, CSS),
             h('div', {
               key: 'scrim',
@@ -600,6 +616,15 @@
               onKeyDown: onKeyDown,
               onMouseDown: function (event) { event.stopPropagation() },
             }, body))
+
+          if (createPortal !== null && typeof document !== 'undefined' && document.body !== null) {
+            try {
+              return createPortal(surface, document.body)
+            } catch (error) {
+              /* fall through to in-place rendering */
+            }
+          }
+          return surface
         }
 
         /** The mark used by the transcript row: two consult bubbles. */

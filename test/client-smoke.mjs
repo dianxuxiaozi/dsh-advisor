@@ -37,6 +37,9 @@ function useValue(initial) {
   return [hookValues[index], set]
 }
 
+const portals = []
+globalThis.document = { body: { nodeName: 'BODY' } }
+
 const react = {
   Fragment,
   createElement,
@@ -52,6 +55,13 @@ const react = {
   },
   useMemo: (factory) => factory(),
   useCallback: (fn) => fn,
+}
+
+const reactDom = {
+  createPortal(node, container) {
+    portals.push({ node, container })
+    return node
+  },
 }
 
 /**
@@ -115,6 +125,7 @@ assert.ok(factory !== null, 'client.js did not register a module factory')
 
 const mod = factory((name) => {
   if (name === 'react') return react
+  if (name === 'react-dom') return reactDom
   throw new Error(`unexpected require: ${name}`)
 })
 
@@ -262,6 +273,15 @@ assert.ok(String(card.props.style.bottom).endsWith('px'), 'the card is not ancho
 assert.equal(card.props.style.left, '296px', `unexpected left: ${card.props.style.left}`)
 assert.equal(card.props.style.width, '288px', `unexpected width: ${card.props.style.width}`)
 assert.equal(card.props.style.bottom, '62px', `unexpected bottom: ${card.props.style.bottom}`)
+
+// It must leave the frame: portalled to document.body, like the shipped menu,
+// so no ancestor transform or stacking context can move or clip it.
+assert.equal(portals.length, 1, 'the picker did not portal exactly once')
+assert.equal(portals[0].container, globalThis.document.body, 'the picker was not portalled to document.body')
+assert.ok(
+  find(portals[0].node, element => element.props?.className === 'adv-scrim') !== undefined,
+  'the scrim did not travel with the card',
+)
 const offRow = find(card, element => element.props?.['role'] === 'menuitemradio')
 assert.ok(offRow !== undefined, 'the card has no option rows')
 assert.ok(find(card, element => element.props?.['role'] === 'menuitemradio' && element.props['aria-checked'] === 'false') !== undefined)
