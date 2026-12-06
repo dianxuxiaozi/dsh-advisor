@@ -13,8 +13,9 @@ import { join } from 'node:path'
 import {
   advisorFailureText, buildTranscript, clipAdvice, composePrompt, composeReviewPrompt, describeStatus,
   effectiveEffort, failureBlock, isFailedToolMessage, isFailureAdvice, normalizeReview, parseCommand, readState,
-  reviewBlock, SOURCE_KIND, shouldReviewAtStep, shouldRunFinalReview,
+  parseSeverity, reviewBlock, SOURCE_KIND, shouldReviewAtStep, shouldRunFinalReview,
 } from '../index.js'
+import { confine, globToRegExp } from '../tools.js'
 
 const text = value => [{ type: 'text', text: value }]
 
@@ -132,7 +133,32 @@ assert.equal(shouldRunFinalReview(0), true)
 assert.equal(shouldRunFinalReview(1), true)
 assert.equal(shouldRunFinalReview(2), false, 'the final review is capped')
 
-// The delivery review keeps MiniMax Code's contract: NO_CONCERNS means ship.\nassert.equal(normalizeReview('NO_CONCERNS'), '')\nassert.equal(SOURCE_KIND, 'dsh-advisor')\n\n// --- /advisor command ----------------------------------------------------
+// The delivery review keeps MiniMax Code's contract: NO_CONCERNS means ship.\nassert.equal(normalizeReview('NO_CONCERNS'), '')\nassert.equal(SOURCE_KIND, 'dsh-advisor')\n\n
+// --- severity ------------------------------------------------------------
+assert.deepEqual(parseSeverity('SEVERITY: blocker\n\n第 12 行没判空'), { severity: 'blocker', body: '第 12 行没判空' })
+assert.deepEqual(parseSeverity('**SEVERITY: nit** 小问题'), { severity: 'nit', body: '小问题' })
+assert.deepEqual(parseSeverity('  severity: concern  '), { severity: 'concern', body: '' })
+assert.equal(parseSeverity('没有协议').severity, 'unknown', 'an off-protocol reply is not a blocker')
+assert.equal(parseSeverity('').severity, 'unknown')
+assert.equal(parseSeverity(undefined).severity, 'unknown')
+
+// --- advisor read-only tools --------------------------------------------
+const root = 'C:/work/app'
+const norm = value => (value === null ? null : value.split('\\').join('/').toLowerCase())
+assert.equal(norm(confine(root, 'src/a.ts')), 'c:/work/app/src/a.ts')
+assert.equal(norm(confine(root, '.')), 'c:/work/app')
+assert.equal(norm(confine(root, '')), 'c:/work/app')
+assert.equal(confine(root, '../secret'), null, 'a relative escape is refused')
+assert.equal(confine(root, '../../etc/passwd'), null)
+assert.equal(confine(root, 'C:/windows/system32'), null, 'an absolute path outside the root is refused')
+
+assert.ok(globToRegExp('*.ts').test('a.ts'))
+assert.equal(globToRegExp('*.ts').test('src/a.ts'), false, 'a single star does not cross directories')
+assert.ok(globToRegExp('**/*.ts').test('src/deep/a.ts'))
+assert.ok(globToRegExp('src/**/*.ts').test('src/deep/a.ts'))
+assert.equal(globToRegExp('src/*.ts').test('lib/a.ts'), false)
+
+// --- /advisor command ----------------------------------------------------
 assert.deepEqual(parseCommand(''), { verb: 'status', value: '' })
 assert.deepEqual(parseCommand('  status '), { verb: 'status', value: '' })
 assert.deepEqual(parseCommand('list minimax'), { verb: 'list', value: 'minimax' })

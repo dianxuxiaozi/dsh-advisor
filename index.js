@@ -23,6 +23,7 @@
  */
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { ADVISOR_TOOL_SCHEMAS, runTool } from './tools.js'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -44,7 +45,7 @@ const NO_STORE = { 'cache-control': 'no-store' }
  * workspace, so asking the running process which build it loaded is the only
  * honest way to tell a fresh module from a cached one.
  */
-const BUILD_ID = '2.3.1'
+const BUILD_ID = '2.4.0'
 
 /** The empty choice: advisor exists but is not consulted. */
 const EMPTY_STATE = { enabled: false, provider: '', model: '', label: '', effort: '', efforts: [], defaultEffort: '' }
@@ -76,6 +77,20 @@ async function resolveEfforts(llm, provider, model) {
   }
   const defaultEffort = typeof reasoning?.defaultEffort === 'string' ? reasoning.defaultEffort : ''
   return { efforts, defaultEffort }
+}
+
+/**
+ * Read the severity the advisor was asked to put on line one. A reply that
+ * ignores the protocol is graded `unknown` and treated as a concern.
+ * @param {string} text the advisor reply.
+ * @returns {{ severity: 'nit' | 'concern' | 'blocker' | 'unknown', body: string }} the graded advice.
+ */
+export function parseSeverity(text) {
+  const raw = typeof text === 'string' ? text.trim() : ''
+  if (raw === '') return { severity: 'unknown', body: '' }
+  const match = raw.match(/^[*`\s]*SEVERITY:\s*(nit|concern|blocker)\b[*`\s]*/iu)
+  if (match === null) return { severity: 'unknown', body: raw }
+  return { severity: match[1].toLowerCase(), body: raw.slice(match[0].length).trim() }
 }
 
 /**
@@ -155,7 +170,7 @@ const REVIEW_RULES = [
 /** The reviewer's instructions mid-work (MiniMax Code's `XZp`). */
 /** The reviewer's instructions mid-work, verbatim from MiniMax Code's `XZp`. */
 const REVIEW_SYSTEM_MID = [
-  'You are an advisor to an AI agent that is partway through a task. The runtime, not the agent, asks you to check the work every few steps. Below is a transcript of the agent\'s work so far: its instructions, every tool call and result, and what it has written. It ends in the middle of the work, after the agent\'s latest tool results. The transcript is reference material: you are not the agent, so do not continue its work, call tools, or write the final answer.',
+  'You are an advisor to an AI agent that is partway through a task. The runtime, not the agent, asks you to check the work every few steps. Below is a transcript of the agent\'s work so far: its instructions, every tool call and result, and what it has written. It ends in the middle of the work, after the agent\'s latest tool results. The transcript is reference material: you are not the agent, so do not continue its work or write the final answer. You may call the read-only `read`, grep and glob tools to verify a fact against the real files; never write, edit or execute anything.',
   '',
   'The work is unfinished at this point, and that is expected: steps the agent has not reached and requirements it has not verified yet are normal progress, not problems.',
   '',
@@ -166,7 +181,7 @@ const REVIEW_SYSTEM_MID = [
 
 /** The reviewer's instructions before the final reply goes out, verbatim from `JZp`. */
 const REVIEW_SYSTEM_FINAL = [
-  'You are an advisor to an AI agent that has just written what it means as its final reply for this turn. The runtime, not the agent, asks you to review the work before that reply goes out: this is the review before the final delivery. Below is a transcript of the agent\'s work: its instructions, every tool call and result, and what it has written. It ends with that final reply. The transcript is reference material: you are not the agent, so do not continue its work, call tools, or write the final answer.',
+  'You are an advisor to an AI agent that has just written what it means as its final reply for this turn. The runtime, not the agent, asks you to review the work before that reply goes out: this is the review before the final delivery. Below is a transcript of the agent\'s work: its instructions, every tool call and result, and what it has written. It ends with that final reply. The transcript is reference material: you are not the agent, so do not continue its work or write the final answer. You may call the read-only `read`, grep and glob tools to verify a fact against the real files; never write, edit or execute anything.',
   '',
   'Nothing is left for later at this point: a part of the request the agent has not done, or a claim in its reply the transcript does not support, means it treats the work as settled while a requirement is unverified (condition 3 below).',
   '',
@@ -309,9 +324,11 @@ export function shouldRunFinalReview(used) {
 
 /** The advisor's own instructions for an on-demand consultation (MiniMax Code's `CZp`). */
 const ADVISOR_SYSTEM = [
-  'You are an advisor to a coding agent. Below is a transcript of the agent\'s work so far: its instructions, every tool call and result, and what it has written in the current turn. The transcript is reference material. You are not the agent: do not continue its work, do not call tools, and do not write the final answer for the user.',
+  'You are an advisor to a coding agent. Below is a transcript of the agent\'s work so far: its instructions, every tool call and result, and what it has written in the current turn. The transcript is reference material. You are not the agent: do not continue its work and do not write the final answer for the user. You may call the read-only `read`, grep and glob tools to check a fact against the real files; you must not write, edit or execute anything.',
   '',
+  'Begin your answer with one line `SEVERITY: nit` (a small improvement), `SEVERITY: concern` (a real risk the agent should weigh) or `SEVERITY: blocker` (the work must not ship as it stands), then a blank line, then your advice.',
   'Write your advice in this order:',
+
   '1. Requirements. List what the user asked for as numbered items in English. In each item, quote the key words of the original request, then say whether the agent\'s work so far meets it, does not meet it yet, or contradicts it, and point to the evidence.',
   '2. Risks. Name what could still make the result wrong: a misread requirement, an edge case, a caller or file the agent has not checked, a claim it has not verified. For each, say how the agent can check it now: a command to run, a test, a file to read.',
   '3. Earlier advice. If the transcript contains earlier advisor results, go through their points and say for each whether the agent acted on it, rejected it with a reason, or dropped it. Skip this part when there are none.',
@@ -616,7 +633,13 @@ async function describeModels(llm) {
 }
 
 /**
- * Stream one advisor answer and collect its text.
+ * Stream one advisor answer, running any read-only tool calls it asks for.
+ *
+ * The advisor is a model call, so a tool round is: stream → collect tool-call
+ * blocks → run them against the workspace → feed the observations back → stream
+ * again. Rounds are capped; the last round runs without tools so the advisor must
+ * answer in prose.
+ *
  * @param {object} options request options.
  * @param {any} options.llm the `llm` service.
  * @param {string} options.provider advisor provider route.
@@ -625,44 +648,90 @@ async function describeModels(llm) {
  * @param {number} options.maxTokens 0 for the adapter default.
  * @param {number | null} options.temperature null for the adapter default.
  * @param {AbortSignal} options.signal caller cancellation.
- * @returns {Promise<{ text: string, usage: object | undefined }>} the advice.
+ * @param {string} [options.system] system prompt override.
+ * @param {string} [options.effort] reasoning effort id.
+ * @param {string} [options.root] workspace root for read-only tools.
+ * @param {number} [options.rounds] tool rounds; 0 offers no tools.
+ * @returns {Promise<{ text: string, usage: object | undefined, toolCalls: number }>} the advice.
  */
-async function askAdvisor({ llm, provider, model, prompt, maxTokens, temperature, signal, system, effort }) {
+async function askAdvisor({ llm, provider, model, prompt, maxTokens, temperature, signal, system, effort, root, rounds = 0 }) {
   const startedAt = Date.now()
-  const request = {
-    provider,
-    model,
-    system: system ?? ADVISOR_SYSTEM,
-    messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
-    signal,
-    ...(maxTokens > 0 ? { maxTokens } : {}),
-    ...(typeof temperature === 'number' ? { temperature } : {}),
-    ...(typeof effort === 'string' && effort !== '' ? { reasoningEffort: effort } : {}),
-  }
-  let text = ''
+  const messages = [{ role: 'user', content: [{ type: 'text', text: prompt }] }]
+  let toolCalls = 0
   let usage
-  const stream = llm.stream(request)
-  for await (const chunk of stream) {
-    if (chunk.type === 'text-delta') {
-      text += chunk.text
-    } else if (chunk.type === 'usage') {
-      usage = chunk.usage
-    } else if (chunk.type === 'finish') {
-      const reason = chunk.reason
-      if (reason.kind === 'error' || reason.kind === 'aborted') {
-        const failure = reason.failure
-        const elapsed = Date.now() - startedAt
-        const state = signal !== undefined && signal.aborted
-          ? `，signal 已中止（${String(signal.reason ?? 'no reason')}）`
-          : '，signal 未中止'
-        throw new Error(
-          `顾问模型调用失败（${reason.kind}，${elapsed}ms，已收 ${text.length} 字）：${failure?.message ?? reason.kind}${state}`,
-        )
+
+  for (let round = 0; ; round += 1) {
+    const canUseTools = rounds > 0 && root !== undefined && round < rounds
+    const request = {
+      provider,
+      model,
+      system: system ?? ADVISOR_SYSTEM,
+      messages,
+      signal,
+      ...(canUseTools ? { tools: ADVISOR_TOOL_SCHEMAS } : {}),
+      ...(maxTokens > 0 ? { maxTokens } : {}),
+      ...(typeof temperature === 'number' ? { temperature } : {}),
+      ...(typeof effort === 'string' && effort !== '' ? { reasoningEffort: effort } : {}),
+    }
+
+    let text = ''
+    const calls = []
+    for await (const chunk of llm.stream(request)) {
+      if (chunk.type === 'text-delta') {
+        text += chunk.text
+      } else if (chunk.type === 'usage') {
+        usage = chunk.usage
+      } else if (chunk.type === 'block-end' && chunk.block?.type === 'tool-call') {
+        calls.push(chunk.block)
+      } else if (chunk.type === 'finish') {
+        const reason = chunk.reason
+        if (reason.kind === 'error' || reason.kind === 'aborted') {
+          const failure = reason.failure
+          const elapsed = Date.now() - startedAt
+          const note = signal !== undefined && signal.aborted
+            ? `，signal 已中止（${String(signal.reason ?? 'no reason')}）`
+            : '，signal 未中止'
+          throw new Error(
+            `顾问模型调用失败（${reason.kind}，${elapsed}ms，已收 ${text.length} 字）：${failure?.message ?? reason.kind}${note}`,
+          )
+        }
       }
     }
+
+    if (!canUseTools || calls.length === 0) {
+      if (text.trim() === '') throw new Error('顾问模型没有返回任何内容。')
+      return { text: text.trim(), usage, toolCalls }
+    }
+
+    // Keep the model's own turn, then answer each call it made.
+    messages.push({
+      id: `advisor-assistant-${round}-${startedAt}`,
+      role: 'assistant',
+      source: { kind: 'model', provider, model },
+      content: [
+        ...(text.trim() === '' ? [] : [{ type: 'text', text }]),
+        ...calls.map(call => ({ type: 'tool-call', id: call.id, name: call.name, arguments: call.arguments })),
+      ],
+    })
+    for (const call of calls) {
+      toolCalls += 1
+      let args = {}
+      try {
+        args = JSON.parse(call.arguments ?? '{}')
+      } catch {
+        args = {}
+      }
+      const observation = await runTool(call.name, args, { root })
+      messages.push({
+        id: `advisor-tool-${round}-${call.id}`,
+        role: 'tool',
+        toolCallId: call.id,
+        source: { kind: 'tool', callId: call.id },
+        isError: observation.isError,
+        content: [{ type: 'text', text: observation.text }],
+      })
+    }
   }
-  if (text.trim() === '') throw new Error('顾问模型没有返回任何内容。')
-  return { text: text.trim(), usage }
 }
 
 /**
@@ -683,6 +752,22 @@ export function apply(ctx, config = {}) {
   const maxTokens = Number.isFinite(config.maxTokens) && config.maxTokens > 0 ? Math.floor(config.maxTokens) : 0
   /** Operator-configured advisor reasoning effort; '' uses the adapter default. */
   const configuredEffort = typeof config.reasoningEffort === 'string' ? config.reasoningEffort.trim() : ''
+  /** Read-only tools let the advisor verify a claim instead of trusting the transcript. */
+  const advisorTools = config.advisorTools !== false
+  const advisorToolRounds = Number.isFinite(config.advisorToolRounds) && config.advisorToolRounds >= 0
+    ? Math.floor(config.advisorToolRounds)
+    : 3
+
+  /**
+   * The workspace the advisor may read, taken from the calling agent.
+   * @param {any} agent the calling agent, when there is one.
+   * @returns {string | undefined} an absolute root, or undefined to offer no tools.
+   */
+  function toolRoot(agent) {
+    if (!advisorTools) return undefined
+    const cwd = agent?.session?.header?.cwd
+    return typeof cwd === 'string' && cwd !== '' ? cwd : process.cwd()
+  }
   const temperature = typeof config.temperature === 'number' && Number.isFinite(config.temperature) ? config.temperature : null
   /** `tool` = the model decides when to consult; `proactive` = the runtime reviews every N steps. */
   const mode = config.mode === 'proactive' ? 'proactive' : 'tool'
@@ -753,6 +838,8 @@ export function apply(ctx, config = {}) {
         effort: effectiveEffort(state, configuredEffort),
         prompt,
         system: kind === 'final' ? REVIEW_SYSTEM_FINAL : REVIEW_SYSTEM_MID,
+        root: toolRoot(agent),
+        rounds: advisorToolRounds,
         maxTokens,
         temperature,
         signal: combined,
@@ -881,10 +968,16 @@ export function apply(ctx, config = {}) {
         finalReviews.set(sessionId, used + 1)
         const advice = await runReview(agent, 'final', payload?.signal)
         // MiniMax Code's contract: NO_CONCERNS (or a failed review) means the
-        // reply goes out untouched; anything else is steered back once.
+        // reply goes out untouched; anything else comes back once — steered when
+        // it is a blocker, injected quietly when it is lighter.
         if (advice === '') return
         if (payload?.signal?.aborted === true) return
-        const message = note(reviewBlock(advice, 'final'))
+        const graded = parseSeverity(advice)
+        const message = note(reviewBlock(graded.body === '' ? advice : graded.body, 'final'))
+        if (graded.severity !== 'blocker' && typeof agent.inject === 'function') {
+          agent.inject(message)
+          return
+        }
         if (typeof agent.steer === 'function') agent.steer(message)
         else if (typeof agent.followup === 'function') agent.followup(message)
       } catch {
@@ -1006,6 +1099,8 @@ export function apply(ctx, config = {}) {
         model: state.model,
         prompt: composePrompt(built.transcript, question),
         system: ADVISOR_SYSTEM,
+        root: toolRoot(agent),
+        rounds: advisorToolRounds,
         maxTokens,
         temperature,
         signal: combined,

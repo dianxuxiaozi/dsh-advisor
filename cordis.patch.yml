@@ -16,6 +16,9 @@
         reviewTimeoutMs: 90000
         # 0 means the adapter's own default.
         maxTokens: 0
+        # Read-only read/grep/glob tools for the advisor, so it can verify instead of trusting.
+        advisorTools: true
+        advisorToolRounds: 3
         # Advisor reasoning effort id (e.g. max). Empty uses the adapter default.
         reasoningEffort: ''
         # null means the adapter's own default.
