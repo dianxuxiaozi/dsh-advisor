@@ -1,0 +1,30 @@
+# dsh-advisor bundle patch.
+# One Host row carries both halves: index.js registers the `advisor` tool and
+# the /api/dsh-advisor routes, client.js (package.json dsh.client) fills the
+# advisor row inside the composer's model menu.
+- insert:
+    - id: dsh-advisor
+      name: 'dsh-advisor'
+      config:
+        # Empty means <DSH_HOME>/advisor/state.json.
+        statePath: ''
+        # Characters of conversation handed to the advisor (tail kept).
+        historyChars: 24000
+        # Milliseconds before the advisor call is abandoned (a max-effort advisor can think for minutes).
+        timeoutMs: 300000
+        # Background reviews get a much shorter budget so they never stall the turn.
+        reviewTimeoutMs: 90000
+        # 0 means the adapter's own default.
+        maxTokens: 0
+        # null means the adapter's own default.
+        temperature: null
+        # tool = the main model decides when to consult the advisor.
+        # proactive = the runtime also reviews the work every reviewEverySteps steps.
+        mode: proactive
+        reviewEverySteps: 5
+        # A turn with fewer tool results than this is too small to review.
+        reviewMinToolCalls: 1
+        # Consecutive tool failures before the advisor is asked automatically; 0 disables.
+        autoOnFailures: 2
+        # Consultations per Session; 0 means unlimited.
+        maxConsultations: 20

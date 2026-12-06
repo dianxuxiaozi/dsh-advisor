@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Advisor",
+    "description": "Two models for one session: at a key decision, after two failed attempts, or before handing in a result, the main model hands the whole conversation to a second advisor model and continues with its judgement. The Advisor row in the composer's model menu picks that model.",
+    "detail": "docs/DETAIL.md"
+  }
+}
