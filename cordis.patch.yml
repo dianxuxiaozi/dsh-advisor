@@ -16,6 +16,8 @@
         reviewTimeoutMs: 90000
         # 0 means the adapter's own default.
         maxTokens: 0
+        # Advisor reasoning effort id (e.g. max). Empty uses the adapter default.
+        reasoningEffort: ''
         # null means the adapter's own default.
         temperature: null
         # tool = the main model decides when to consult the advisor.

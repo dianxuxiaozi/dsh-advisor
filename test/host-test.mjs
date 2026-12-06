@@ -12,7 +12,7 @@ import { join } from 'node:path'
 
 import {
   advisorFailureText, buildTranscript, clipAdvice, composePrompt, composeReviewPrompt, describeStatus,
-  failureBlock, isFailedToolMessage, isFailureAdvice, normalizeReview, parseCommand, readState,
+  effectiveEffort, failureBlock, isFailedToolMessage, isFailureAdvice, normalizeReview, parseCommand, readState,
   reviewBlock, SOURCE_KIND, shouldReviewAtStep, shouldRunFinalReview,
 } from '../index.js'
 
@@ -180,6 +180,15 @@ assert.ok(advisorFailureText('boom').includes('could not answer'))
 assert.equal(isFailureAdvice(advisorFailureText('timeout')), true)
 assert.equal(isFailureAdvice('Requirements: ...'), false)
 
+// --- reasoning effort ----------------------------------------------------
+// The host catalogue carries no reasoning metadata, so only the operator's
+// configured value may reach a request; nothing a browser sends is trusted.
+assert.equal(effectiveEffort('max'), 'max')
+assert.equal(effectiveEffort('  high  '), 'high')
+assert.equal(effectiveEffort(''), '')
+assert.equal(effectiveEffort(undefined), '')
+assert.equal(effectiveEffort(null), '')
+assert.equal(effectiveEffort(42), '', 'a non-string configuration yields no effort')
 // --- state file ----------------------------------------------------------
 const dir = await mkdtemp(join(tmpdir(), 'advisor-test-'))
 try {

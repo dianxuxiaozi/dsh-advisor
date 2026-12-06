@@ -44,10 +44,22 @@ const NO_STORE = { 'cache-control': 'no-store' }
  * workspace, so asking the running process which build it loaded is the only
  * honest way to tell a fresh module from a cached one.
  */
-const BUILD_ID = '2.1.1'
+const BUILD_ID = '2.2.1'
 
 /** The empty choice: advisor exists but is not consulted. */
 const EMPTY_STATE = { enabled: false, provider: '', model: '', label: '' }
+
+/**
+ * The effort a request may carry. The host model catalogue exposes no reasoning
+ * metadata (`llm.listModels()` answers provider/id/name/inputModalities only),
+ * so the one authoritative value is the operator's own `reasoningEffort`
+ * configuration; nothing a browser sends is trusted or persisted.
+ * @param {string} configured the row's `reasoningEffort`.
+ * @returns {string} an effort id, or '' to omit the parameter.
+ */
+export function effectiveEffort(configured) {
+  return typeof configured === 'string' ? configured.trim() : ''
+}
 
 /** Model-facing description of the `advisor` tool (MiniMax Code's `kZp`, adapted). */
 const TOOL_DESCRIPTION = [
@@ -579,7 +591,7 @@ async function describeModels(llm) {
  * @param {AbortSignal} options.signal caller cancellation.
  * @returns {Promise<{ text: string, usage: object | undefined }>} the advice.
  */
-async function askAdvisor({ llm, provider, model, prompt, maxTokens, temperature, signal, system }) {
+async function askAdvisor({ llm, provider, model, prompt, maxTokens, temperature, signal, system, effort }) {
   const startedAt = Date.now()
   const request = {
     provider,
@@ -589,6 +601,7 @@ async function askAdvisor({ llm, provider, model, prompt, maxTokens, temperature
     signal,
     ...(maxTokens > 0 ? { maxTokens } : {}),
     ...(typeof temperature === 'number' ? { temperature } : {}),
+    ...(typeof effort === 'string' && effort !== '' ? { reasoningEffort: effort } : {}),
   }
   let text = ''
   let usage
@@ -632,6 +645,8 @@ export function apply(ctx, config = {}) {
   const historyChars = Number.isFinite(config.historyChars) && config.historyChars > 2000 ? Math.floor(config.historyChars) : 24000
   const timeoutMs = Number.isFinite(config.timeoutMs) && config.timeoutMs > 0 ? Math.floor(config.timeoutMs) : 300000
   const maxTokens = Number.isFinite(config.maxTokens) && config.maxTokens > 0 ? Math.floor(config.maxTokens) : 0
+  /** Operator-configured advisor reasoning effort; '' uses the adapter default. */
+  const configuredEffort = effectiveEffort(config.reasoningEffort)
   const temperature = typeof config.temperature === 'number' && Number.isFinite(config.temperature) ? config.temperature : null
   /** `tool` = the model decides when to consult; `proactive` = the runtime reviews every N steps. */
   const mode = config.mode === 'proactive' ? 'proactive' : 'tool'
@@ -699,6 +714,7 @@ export function apply(ctx, config = {}) {
         llm,
         provider: state.provider,
         model: state.model,
+        effort: configuredEffort,
         prompt,
         system: kind === 'final' ? REVIEW_SYSTEM_FINAL : REVIEW_SYSTEM_MID,
         maxTokens,
@@ -897,6 +913,7 @@ export function apply(ctx, config = {}) {
           llm,
           provider: state.provider,
           model: state.model,
+          effort: configuredEffort,
           prompt,
           maxTokens,
           temperature,
@@ -1136,20 +1153,45 @@ export function apply(ctx, config = {}) {
     ctx.effect(() => webServer.register({
       kind: 'exact',
       path: '/advisor-info',
-      resource: async () => Response.json({
-        buildId: BUILD_ID,
-        mode,
-        reviewEverySteps,
-        reviewTimeoutMs,
-        enabled: state.enabled,
-        provider: state.provider,
-        model: state.model,
-        reviewAttempts: reviewRuns,
-        consults: consultations.size,
-        failureTriggers,
-        preStepSeen,
-        tail: (() => { try { const ms = lastAgent?.session?.deriveMessages?.() ?? []; return ms.slice(-6).map(m => ({ role: m?.role, isError: m?.isError === true, kind: m?.source?.kind ?? null })) } catch { return [] } })(),
-      }, { headers: { 'cache-control': 'no-store' } }),
+      resource: async () => {
+        // The raw catalog entry, so the shape this plugin parses can be checked
+        // against what the running host actually advertises.
+        let catalogSample = null
+        try {
+          const llm = ctx.get('llm')
+          if (llm !== undefined && llm !== null && typeof llm.listModels === 'function' && state.provider !== '') {
+            const models = await llm.listModels(state.provider)
+            const hit = models.find(entry => entry.id === state.model)
+            catalogSample = hit === undefined ? { missing: state.model } : {
+              id: hit.id,
+              name: hit.name,
+              keys: Object.keys(hit),
+              reasoning: hit.reasoning ?? null,
+              reasoningEfforts: hit.reasoningEfforts ?? null,
+              stateEfforts: state.efforts,
+              effort: configuredEffort,
+            }
+          }
+        } catch (error) {
+          catalogSample = { error: error instanceof Error ? error.message : String(error) }
+        }
+        return Response.json({
+          buildId: BUILD_ID,
+          mode,
+          reviewEverySteps,
+          reviewTimeoutMs,
+          enabled: state.enabled,
+          provider: state.provider,
+          model: state.model,
+          effort: configuredEffort,
+          reviewAttempts: reviewRuns,
+          consults: consultations.size,
+          failureTriggers,
+          preStepSeen,
+          catalogSample,
+          tail: (() => { try { const ms = lastAgent?.session?.deriveMessages?.() ?? []; return ms.slice(-6).map(m => ({ role: m?.role, isError: m?.isError === true, kind: m?.source?.kind ?? null })) } catch { return [] } })(),
+        }, { headers: { 'cache-control': 'no-store' } })
+      },
     }), 'dsh-advisor: build info')
   }
 
@@ -1186,6 +1228,7 @@ export function apply(ctx, config = {}) {
             provider: state.provider,
             model: state.model,
             label: state.label,
+            effort: configuredEffort,
             groups,
             ...(message === undefined ? {} : { message }),
           })
@@ -1216,6 +1259,7 @@ export function apply(ctx, config = {}) {
           }
           const chosen = known.find(entry => entry.id === model)
           const label = typeof chosen?.name === 'string' && chosen.name !== '' ? chosen.name : model
+          // A new model keeps the saved effort only when that model supports it.
           const next = { enabled: true, provider, model, label }
           try {
             await writeState(statePath, next)

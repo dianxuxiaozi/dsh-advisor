@@ -58,7 +58,12 @@
           none: '这个环境没有可用的模型服务。',
           reload: '刷新列表',
           failed: '保存失败：{message}',
-          unavailable: '顾问当前不可用。',
+          effort: '推理等级',
+          effortDefault: '默认',
+          effortUnsupported: '这个模型不支持推理等级。',
+          effortConfigOnly: '推理等级由插件的 reasoningEffort 配置决定，当前：{name}。',
+          effortNoModel: '先选一个顾问模型。',
+          effortModelDefault: '模型默认：{name}',          unavailable: '顾问当前不可用。',
         }
 
         var EN = {
@@ -74,7 +79,12 @@
           none: 'This environment has no model service.',
           reload: 'Reload list',
           failed: 'Could not save: {message}',
-          unavailable: 'The advisor is unavailable.',
+          effort: 'Reasoning effort',
+          effortDefault: 'Default',
+          effortUnsupported: 'This model takes no reasoning effort.',
+          effortConfigOnly: 'Reasoning effort comes from the plugin config (reasoningEffort); now: {name}.',
+          effortNoModel: 'Pick an advisor model first.',
+          effortModelDefault: 'Model default: {name}',          unavailable: 'The advisor is unavailable.',
         }
 
         /** The client Context, captured in apply(). */
@@ -106,11 +116,37 @@
           enabled: false,
           provider: '',
           model: '',
+          effort: '',
           groups: [],
           message: null,
           error: null,
+          /** Which pane the picker shows: the model list or that model's efforts. */
+          pane: 'models',
           /** Rect of the menu row that opened the picker; null centres the panel. */
           anchor: null,
+        }
+
+        /** @param {any[]} groups @param {string} provider @param {string} model @returns {object | undefined} */
+        function modelOf(groups, provider, model) {
+          var group = groupOf(groups, provider)
+          if (group === undefined) return undefined
+          for (var index = 0; index < group.models.length; index += 1) {
+            if (group.models[index].id === model) return group.models[index]
+          }
+          return undefined
+        }
+
+        /** @param {object | undefined} model @returns {any[]} the efforts it offers. */
+        function effortsFor(model) {
+          return model !== undefined && Array.isArray(model.efforts) ? model.efforts : []
+        }
+
+        /** @param {string} effort @param {any[]} efforts @returns {string} the effort's display name. */
+        function effortName(effort, efforts) {
+          for (var index = 0; index < efforts.length; index += 1) {
+            if (efforts[index].id === effort) return efforts[index].name
+          }
+          return effort
         }
 
         /** @param {object} patch @returns {void} */
@@ -192,6 +228,7 @@
                 enabled: payload !== null && payload.enabled === true,
                 provider: payload !== null && typeof payload.provider === 'string' ? payload.provider : '',
                 model: payload !== null && typeof payload.model === 'string' ? payload.model : '',
+                effort: payload !== null && typeof payload.effort === 'string' ? payload.effort : '',
                 groups: payload !== null && Array.isArray(payload.groups) ? payload.groups : [],
                 message: payload !== null && typeof payload.message === 'string' ? payload.message : null,
               })
@@ -201,17 +238,28 @@
             })
         }
 
-        /** @param {string} provider @param {string} model @returns {void} */
-        function selectAdvisor(provider, model) {
+        /**
+         * Save the selection. A model change and an effort change are the same
+         * request: the Host keeps the effort only when that model offers it.
+         * @param {string} provider @param {string} model @param {string} [effort]
+         * @returns {void}
+         */
+        function selectAdvisor(provider, model, effort) {
           setState({ busy: true, error: null })
-          postJson(SELECT_ROUTE, { provider: provider, model: model })
+          postJson(SELECT_ROUTE, {
+            provider: provider,
+            model: model,
+            ...(typeof effort === 'string' ? { effort: effort } : {}),
+          })
             .then(function (payload) {
               setState({
                 busy: false,
                 open: false,
+                pane: 'models',
                 enabled: payload.enabled === true,
                 provider: typeof payload.provider === 'string' ? payload.provider : provider,
                 model: typeof payload.model === 'string' ? payload.model : model,
+                effort: typeof payload.effort === 'string' ? payload.effort : '',
               })
             })
             .catch(function (error) {
@@ -239,7 +287,7 @@
          * @returns {void}
          */
         function openPicker(anchor) {
-          setState({ open: true, query: '', error: null, anchor: anchor === undefined ? null : anchor })
+          setState({ open: true, query: '', error: null, pane: 'models', anchor: anchor === undefined ? null : anchor })
           if (!state.loaded) loadAdvisor()
         }
 
@@ -259,10 +307,12 @@
           'white-space:nowrap;text-align:right;color:var(--dsw-alias-label-tertiary)}',
           '.adv-cell-chevron{flex:0 0 auto;width:12px;height:12px;color:var(--dsw-alias-menu-icon,var(--dsw-alias-label-tertiary))}',
           // The picker is the composer model menu's second level: same card, same rows.
-          '.adv-scrim{position:fixed;inset:0;z-index:1099;pointer-events:auto}',
+          '.adv-scrim{position:fixed;inset:0;z-index:1099;pointer-events:auto;background:transparent;',
+          'backdrop-filter:none;}',
           '.adv-menu{box-sizing:border-box;position:fixed;z-index:1100;pointer-events:auto;display:flex;flex-direction:column;',
           'overflow:hidden;padding:4px;border:0;border-radius:var(--dsw-radius-lg,12px);',
-          'background:var(--dsw-alias-bg-overlay);color:var(--dsw-alias-label-primary);',
+          'background:var(--dsw-alias-bg-layer-1);background-color:var(--dsw-alias-bg-layer-1);',
+          'color:var(--dsw-alias-label-primary);backdrop-filter:none;',
           '--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);',
           'box-shadow:var(--dsw-elevation-prominent,0 18px 48px rgba(0,0,0,.32));',
           'font-family:inherit;font-size:13px}',
@@ -346,8 +396,13 @@
           react.useEffect(function () {
             if (!snapshot.loaded) loadAdvisor()
           }, [snapshot.loaded])
+          var selected = modelOf(snapshot.groups, snapshot.provider, snapshot.model)
+          var selectedEfforts = effortsFor(selected)
           var value = snapshot.enabled && snapshot.model !== ''
-            ? describeSelection(snapshot.groups, snapshot.provider, snapshot.model)
+            ? [
+              describeSelection(snapshot.groups, snapshot.provider, snapshot.model),
+              snapshot.effort !== '' ? effortName(snapshot.effort, selectedEfforts) : '',
+            ].filter(function (part) { return part !== '' }).join(' · ')
             : translate('off')
           var disabled = props !== null && props !== undefined && props.locked === true
           return h(react.Fragment, null,
@@ -486,6 +541,16 @@
           }
 
           function onKeyDown(event) {
+            if (snapshot.pane !== 'models') {
+              if (event.key === 'Enter' && highlight >= 0) {
+                event.preventDefault()
+                if (highlight === 0) selectAdvisor(snapshot.provider, snapshot.model, '')
+                else if (currentEfforts[highlight - 1] !== undefined) {
+                  selectAdvisor(snapshot.provider, snapshot.model, currentEfforts[highlight - 1].id)
+                }
+              }
+              return
+            }
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
               event.preventDefault()
               var step = event.key === 'ArrowDown' ? 1 : -1
@@ -523,9 +588,22 @@
           }
 
           var body = []
+          var currentModel = modelOf(snapshot.groups, snapshot.provider, snapshot.model)
+          var currentEfforts = effortsFor(currentModel)
+          var currentEffortLabel = snapshot.effort === ''
+            ? translate('effortDefault')
+            : effortName(snapshot.effort, currentEfforts)
+
           body.push(h('div', { className: 'adv-menu-cap', key: 'cap' },
-            h('span', null, translate('title')),
-            snapshot.loaded
+            snapshot.pane === 'effort'
+              ? h('button', {
+                type: 'button',
+                className: 'adv-menu-reload',
+                disabled: snapshot.busy,
+                onClick: function () { setState({ pane: 'models', query: '' }) },
+              }, '‹ ' + translate('effort'))
+              : h('span', null, translate('title')),
+            snapshot.pane === 'models' && snapshot.loaded
               ? h('button', {
                 type: 'button',
                 className: 'adv-menu-reload',
@@ -534,7 +612,7 @@
               }, translate('reload'))
               : null))
 
-          if (modelCount > 10) {
+          if (snapshot.pane === 'models' && modelCount > 10) {
             body.push(h('div', { className: 'adv-menu-searchrow', key: 'search' },
               h('input', {
                 ref: inputRef,
@@ -552,6 +630,76 @@
             body.push(h('div', { className: 'adv-menu-error', key: 'err', role: 'alert' }, snapshot.error))
           }
 
+          if (snapshot.pane === 'effort') {
+            // The advisor's own reasoning level, mirroring the composer's row.
+            var effortList = []
+            if (currentModel === undefined) {
+              effortList.push(h('div', { className: 'adv-menu-empty', key: 'nomodel' }, translate('effortNoModel')))
+            } else if (currentEfforts.length === 0) {
+              effortList.push(h('div', { className: 'adv-menu-empty', key: 'noeffort' }, snapshot.effort === ''
+                ? translate('effortUnsupported')
+                : translate('effortConfigOnly', { name: snapshot.effort })))
+            } else {
+              effortList.push(h(IconMenuRow, {
+                key: 'default',
+                label: translate('effortDefault'),
+                sub: currentModel.defaultEffort === undefined
+                  ? undefined
+                  : translate('effortModelDefault', { name: effortName(currentModel.defaultEffort, currentEfforts) }),
+                active: snapshot.effort === '',
+                busy: snapshot.busy,
+                highlighted: highlight === 0,
+                onHover: function () { setHighlight(0) },
+                onPick: function () { selectAdvisor(snapshot.provider, snapshot.model, '') },
+              }))
+              for (var e = 0; e < currentEfforts.length; e += 1) {
+                var level = currentEfforts[e]
+                var levelIndex = e + 1
+                effortList.push(h(IconMenuRow, {
+                  key: 'effort:' + level.id,
+                  label: level.name,
+                  active: snapshot.effort === level.id,
+                  busy: snapshot.busy,
+                  highlighted: highlight === levelIndex,
+                  onHover: function (position) {
+                    return function () { setHighlight(position) }
+                  }(levelIndex),
+                  onPick: function (id) {
+                    return function () { selectAdvisor(snapshot.provider, snapshot.model, id) }
+                  }(level.id),
+                }))
+              }
+            }
+            body.push(h('div', { className: 'adv-menu-list', key: 'efforts' }, effortList))
+
+            var effortSurface = h(react.Fragment, null,
+              h('style', { key: 'style' }, CSS),
+              h('div', {
+                key: 'scrim',
+                className: 'adv-scrim',
+                onMouseDown: function () { setState({ open: false, error: null }) },
+              }),
+              h('div', {
+                key: 'menu',
+                ref: cardRef,
+                className: 'adv-menu',
+                role: 'menu',
+                tabIndex: -1,
+                'aria-label': translate('effort'),
+                style: cardStyle,
+                onKeyDown: onKeyDown,
+                onMouseDown: function (event) { event.stopPropagation() },
+              }, body))
+            if (createPortal !== null && typeof document !== 'undefined' && document.body !== null) {
+              try {
+                return createPortal(effortSurface, document.body)
+              } catch (error) {
+                /* fall through */
+              }
+            }
+            return effortSurface
+          }
+
           var list = []
           if (snapshot.busy && !snapshot.loaded) {
             list.push(h('div', { className: 'adv-menu-empty', key: 'loading' }, translate('loading')))
@@ -565,6 +713,24 @@
               onHover: function () { setHighlight(0) },
               onPick: function () { turnOff() },
             }))
+            // The advisor's reasoning level, offered only when its model has any.
+            if (snapshot.enabled) {
+              list.push(h('button', {
+                key: 'effort-cell',
+                type: 'button',
+                role: 'menuitem',
+                className: 'adv-menu-row',
+                disabled: snapshot.busy,
+                onClick: function () {
+                  setHighlight(0)
+                  setState({ pane: 'effort', error: null })
+                },
+              },
+              h('span', { className: 'adv-menu-copy' },
+                h('span', { className: 'adv-menu-name' }, translate('effort'))),
+              h('span', { className: 'adv-menu-sub' }, currentEffortLabel),
+              h(IconChevronRight, { size: 12 })))
+            }
             if (groups.length === 0) {
               list.push(h('div', { className: 'adv-menu-empty', key: 'empty' },
                 snapshot.message !== null ? snapshot.message : translate('empty')))
