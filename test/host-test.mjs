@@ -181,26 +181,28 @@ assert.equal(isFailureAdvice(advisorFailureText('timeout')), true)
 assert.equal(isFailureAdvice('Requirements: ...'), false)
 
 // --- reasoning effort ----------------------------------------------------
-// The host catalogue carries no reasoning metadata, so only the operator's
-// configured value may reach a request; nothing a browser sends is trusted.
-assert.equal(effectiveEffort('max'), 'max')
-assert.equal(effectiveEffort('  high  '), 'high')
-assert.equal(effectiveEffort(''), '')
-assert.equal(effectiveEffort(undefined), '')
-assert.equal(effectiveEffort(null), '')
-assert.equal(effectiveEffort(42), '', 'a non-string configuration yields no effort')
+// The saved level survives only while the model's own catalogue still offers
+// it; otherwise the operator's configuration speaks.
+const offers = [{ id: 'low', name: 'Low' }, { id: 'max', name: 'Max' }]
+assert.equal(effectiveEffort({ effort: 'max', efforts: offers }, ''), 'max')
+assert.equal(effectiveEffort({ effort: 'gone', efforts: offers }, ''), '', 'a level the model dropped is not sent')
+assert.equal(effectiveEffort({ effort: 'max', efforts: offers }, 'high'), 'max', 'the saved level wins over config')
+assert.equal(effectiveEffort({ effort: '', efforts: offers }, 'high'), 'high', 'config applies when nothing is saved')
+assert.equal(effectiveEffort({ effort: 'gone', efforts: offers }, 'high'), 'high')
+assert.equal(effectiveEffort({}, ''), '')
+assert.equal(effectiveEffort(null, undefined), '')
 // --- state file ----------------------------------------------------------
 const dir = await mkdtemp(join(tmpdir(), 'advisor-test-'))
 try {
   const plain = join(dir, 'plain.json')
   await writeFile(plain, JSON.stringify({ enabled: true, provider: 'p', model: 'm', label: 'M · P' }), 'utf8')
-  assert.deepEqual(await readState(plain), { enabled: true, provider: 'p', model: 'm', label: 'M · P' })
+  assert.deepEqual(await readState(plain), { enabled: true, provider: 'p', model: 'm', label: 'M · P', effort: '', efforts: [], defaultEffort: '' })
 
   const bom = join(dir, 'bom.json')
   await writeFile(bom, `\uFEFF${JSON.stringify({ enabled: true, provider: 'p', model: 'm', label: 'M · P' })}`, 'utf8')
   assert.deepEqual(
     await readState(bom),
-    { enabled: true, provider: 'p', model: 'm', label: 'M · P' },
+    { enabled: true, provider: 'p', model: 'm', label: 'M · P', effort: '', efforts: [], defaultEffort: '' },
     'reads a BOM-prefixed file',
   )
 
@@ -208,17 +210,17 @@ try {
   await writeFile(legacy, JSON.stringify({ enabled: true, provider: 'p', model: 'm' }), 'utf8')
   assert.deepEqual(
     await readState(legacy),
-    { enabled: true, provider: 'p', model: 'm', label: '' },
+    { enabled: true, provider: 'p', model: 'm', label: '', effort: '', efforts: [], defaultEffort: '' },
     'a file written before label existed still loads',
   )
 
   const broken = join(dir, 'broken.json')
   await writeFile(broken, '{ not json', 'utf8')
-  assert.deepEqual(await readState(broken), { enabled: false, provider: '', model: '', label: '' })
+  assert.deepEqual(await readState(broken), { enabled: false, provider: '', model: '', label: '', effort: '', efforts: [], defaultEffort: '' })
 
   assert.deepEqual(
     await readState(join(dir, 'absent.json')),
-    { enabled: false, provider: '', model: '', label: '' },
+    { enabled: false, provider: '', model: '', label: '', effort: '', efforts: [], defaultEffort: '' },
     'a missing file is an off advisor, not an error',
   )
 } finally {

@@ -117,6 +117,8 @@
           provider: '',
           model: '',
           effort: '',
+          efforts: [],
+          defaultEffort: '',
           groups: [],
           message: null,
           error: null,
@@ -229,6 +231,8 @@
                 provider: payload !== null && typeof payload.provider === 'string' ? payload.provider : '',
                 model: payload !== null && typeof payload.model === 'string' ? payload.model : '',
                 effort: payload !== null && typeof payload.effort === 'string' ? payload.effort : '',
+                efforts: payload !== null && Array.isArray(payload.efforts) ? payload.efforts : [],
+                defaultEffort: payload !== null && typeof payload.defaultEffort === 'string' ? payload.defaultEffort : '',
                 groups: payload !== null && Array.isArray(payload.groups) ? payload.groups : [],
                 message: payload !== null && typeof payload.message === 'string' ? payload.message : null,
               })
@@ -260,6 +264,8 @@
                 provider: typeof payload.provider === 'string' ? payload.provider : provider,
                 model: typeof payload.model === 'string' ? payload.model : model,
                 effort: typeof payload.effort === 'string' ? payload.effort : '',
+                efforts: Array.isArray(payload.efforts) ? payload.efforts : [],
+                defaultEffort: typeof payload.defaultEffort === 'string' ? payload.defaultEffort : '',
               })
             })
             .catch(function (error) {
@@ -397,7 +403,7 @@
             if (!snapshot.loaded) loadAdvisor()
           }, [snapshot.loaded])
           var selected = modelOf(snapshot.groups, snapshot.provider, snapshot.model)
-          var selectedEfforts = effortsFor(selected)
+          var selectedEfforts = Array.isArray(snapshot.efforts) ? snapshot.efforts : []
           var value = snapshot.enabled && snapshot.model !== ''
             ? [
               describeSelection(snapshot.groups, snapshot.provider, snapshot.model),
@@ -589,7 +595,7 @@
 
           var body = []
           var currentModel = modelOf(snapshot.groups, snapshot.provider, snapshot.model)
-          var currentEfforts = effortsFor(currentModel)
+          var currentEfforts = Array.isArray(snapshot.efforts) ? snapshot.efforts : []
           var currentEffortLabel = snapshot.effort === ''
             ? translate('effortDefault')
             : effortName(snapshot.effort, currentEfforts)

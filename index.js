@@ -44,20 +44,51 @@ const NO_STORE = { 'cache-control': 'no-store' }
  * workspace, so asking the running process which build it loaded is the only
  * honest way to tell a fresh module from a cached one.
  */
-const BUILD_ID = '2.2.1'
+const BUILD_ID = '2.3.1'
 
 /** The empty choice: advisor exists but is not consulted. */
-const EMPTY_STATE = { enabled: false, provider: '', model: '', label: '' }
+const EMPTY_STATE = { enabled: false, provider: '', model: '', label: '', effort: '', efforts: [], defaultEffort: '' }
 
 /**
- * The effort a request may carry. The host model catalogue exposes no reasoning
- * metadata (`llm.listModels()` answers provider/id/name/inputModalities only),
- * so the one authoritative value is the operator's own `reasoningEffort`
- * configuration; nothing a browser sends is trusted or persisted.
+ * Read a model's reasoning efforts from the authoritative source: the adapter
+ * that owns the route, through `llm.resolveModelInfo()`. `listModels()` does not
+ * carry them, and a browser-supplied list could name an effort the model does
+ * not accept.
+ * @param {any} llm the `llm` service.
+ * @param {string} provider registered provider route.
+ * @param {string} model exact model id.
+ * @returns {Promise<{ efforts: Array<{ id: string, name: string }>, defaultEffort: string }>} what it accepts.
+ */
+async function resolveEfforts(llm, provider, model) {
+  if (llm === undefined || llm === null || typeof llm.resolveModelInfo !== 'function') {
+    return { efforts: [], defaultEffort: '' }
+  }
+  if (provider === '' || model === '') return { efforts: [], defaultEffort: '' }
+  const info = await llm.resolveModelInfo(provider, model)
+  const reasoning = info?.reasoning
+  const efforts = []
+  if (Array.isArray(reasoning?.efforts)) {
+    for (const entry of reasoning.efforts) {
+      const id = typeof entry?.id === 'string' ? entry.id : ''
+      if (id === '') continue
+      efforts.push({ id, name: typeof entry?.name === 'string' && entry.name !== '' ? entry.name : id })
+    }
+  }
+  const defaultEffort = typeof reasoning?.defaultEffort === 'string' ? reasoning.defaultEffort : ''
+  return { efforts, defaultEffort }
+}
+
+/**
+ * The effort a request may carry: the saved one only while the model still
+ * offers it, otherwise the operator's configured value, otherwise none.
+ * @param {{ effort?: string, efforts?: Array<{ id: string }> }} state saved choice.
  * @param {string} configured the row's `reasoningEffort`.
  * @returns {string} an effort id, or '' to omit the parameter.
  */
-export function effectiveEffort(configured) {
+export function effectiveEffort(state, configured) {
+  const saved = typeof state?.effort === 'string' ? state.effort : ''
+  const efforts = Array.isArray(state?.efforts) ? state.efforts : []
+  if (saved !== '' && (efforts.length === 0 || efforts.some(entry => entry?.id === saved))) return saved
   return typeof configured === 'string' ? configured.trim() : ''
 }
 
@@ -537,6 +568,11 @@ export async function readState(path) {
       provider: typeof parsed?.provider === 'string' ? parsed.provider : '',
       model: typeof parsed?.model === 'string' ? parsed.model : '',
       label: typeof parsed?.label === 'string' ? parsed.label : '',
+      effort: typeof parsed?.effort === 'string' ? parsed.effort : '',
+      efforts: Array.isArray(parsed?.efforts)
+        ? parsed.efforts.filter(entry => typeof entry?.id === 'string').map(entry => ({ id: entry.id, name: typeof entry.name === 'string' ? entry.name : entry.id }))
+        : [],
+      defaultEffort: typeof parsed?.defaultEffort === 'string' ? parsed.defaultEffort : '',
     }
   } catch {
     return { ...EMPTY_STATE }
@@ -646,7 +682,7 @@ export function apply(ctx, config = {}) {
   const timeoutMs = Number.isFinite(config.timeoutMs) && config.timeoutMs > 0 ? Math.floor(config.timeoutMs) : 300000
   const maxTokens = Number.isFinite(config.maxTokens) && config.maxTokens > 0 ? Math.floor(config.maxTokens) : 0
   /** Operator-configured advisor reasoning effort; '' uses the adapter default. */
-  const configuredEffort = effectiveEffort(config.reasoningEffort)
+  const configuredEffort = typeof config.reasoningEffort === 'string' ? config.reasoningEffort.trim() : ''
   const temperature = typeof config.temperature === 'number' && Number.isFinite(config.temperature) ? config.temperature : null
   /** `tool` = the model decides when to consult; `proactive` = the runtime reviews every N steps. */
   const mode = config.mode === 'proactive' ? 'proactive' : 'tool'
@@ -714,7 +750,7 @@ export function apply(ctx, config = {}) {
         llm,
         provider: state.provider,
         model: state.model,
-        effort: configuredEffort,
+        effort: effectiveEffort(state, configuredEffort),
         prompt,
         system: kind === 'final' ? REVIEW_SYSTEM_FINAL : REVIEW_SYSTEM_MID,
         maxTokens,
@@ -913,7 +949,7 @@ export function apply(ctx, config = {}) {
           llm,
           provider: state.provider,
           model: state.model,
-          effort: configuredEffort,
+          effort: effectiveEffort(state, configuredEffort),
           prompt,
           maxTokens,
           temperature,
@@ -1031,7 +1067,7 @@ export function apply(ctx, config = {}) {
           return { kind: 'success', text: `顾问（${label}）：\n\n${answer}` }
         }
         if (verb === 'off') {
-          const next = { enabled: false, provider: state.provider, model: state.model, label: state.label }
+          const next = { ...state, enabled: false }
           try {
             await writeState(statePath, next)
           } catch (error) {
@@ -1067,7 +1103,21 @@ export function apply(ctx, config = {}) {
           const known = await llm.listModels(provider)
           const hit = known.find(entry => entry.id === model)
           if (hit === undefined) return { kind: 'error', text: `provider「${provider}」没有模型「${model}」。` }
-          const next = { enabled: true, provider, model, label: typeof hit.name === 'string' && hit.name !== '' ? hit.name : model }
+          let resolved = { efforts: [], defaultEffort: '' }
+          try {
+            resolved = await resolveEfforts(llm, provider, model)
+          } catch (error) {
+            ctx.logger?.warn?.(`dsh-advisor: effort lookup failed: ${error instanceof Error ? error.message : String(error)}`)
+          }
+          const next = {
+            enabled: true,
+            provider,
+            model,
+            label: typeof hit.name === 'string' && hit.name !== '' ? hit.name : model,
+            effort: '',
+            efforts: resolved.efforts,
+            defaultEffort: resolved.defaultEffort,
+          }
           await writeState(statePath, next)
           state = next
           return { kind: 'success', text: `顾问设为 ${next.label}。` }
@@ -1166,10 +1216,10 @@ export function apply(ctx, config = {}) {
               id: hit.id,
               name: hit.name,
               keys: Object.keys(hit),
-              reasoning: hit.reasoning ?? null,
-              reasoningEfforts: hit.reasoningEfforts ?? null,
               stateEfforts: state.efforts,
-              effort: configuredEffort,
+              effort: effectiveEffort(state, configuredEffort),
+              resolved: await resolveEfforts(llm, state.provider, state.model)
+                .catch(error => ({ error: error instanceof Error ? error.message : String(error) })),
             }
           }
         } catch (error) {
@@ -1183,7 +1233,7 @@ export function apply(ctx, config = {}) {
           enabled: state.enabled,
           provider: state.provider,
           model: state.model,
-          effort: configuredEffort,
+          effort: effectiveEffort(state, configuredEffort),
           reviewAttempts: reviewRuns,
           consults: consultations.size,
           failureTriggers,
@@ -1222,13 +1272,37 @@ export function apply(ctx, config = {}) {
               message = error instanceof Error ? error.message : String(error)
             }
           }
+          // The selected model's own efforts, resolved by its adapter. A slow or
+          // failing lookup must not hold the menu: five seconds, then none.
+          let efforts = state.efforts
+          let defaultEffort = state.defaultEffort
+          if (state.enabled && state.provider !== '' && state.model !== '') {
+            try {
+              const resolved = await Promise.race([
+                resolveEfforts(llm, state.provider, state.model),
+                new Promise(resolve => setTimeout(() => resolve(null), 5000)),
+              ])
+              if (resolved !== null) {
+                efforts = resolved.efforts
+                defaultEffort = resolved.defaultEffort
+                if (efforts.length !== state.efforts.length) {
+                  state = { ...state, efforts, defaultEffort }
+                  void writeState(statePath, state).catch(() => {})
+                }
+              }
+            } catch (error) {
+              ctx.logger?.warn?.(`dsh-advisor: effort lookup failed: ${error instanceof Error ? error.message : String(error)}`)
+            }
+          }
           return json(200, {
             ok: true,
             enabled: state.enabled,
             provider: state.provider,
             model: state.model,
             label: state.label,
-            effort: configuredEffort,
+            effort: effectiveEffort(state, configuredEffort),
+            efforts,
+            defaultEffort,
             groups,
             ...(message === undefined ? {} : { message }),
           })
@@ -1259,8 +1333,28 @@ export function apply(ctx, config = {}) {
           }
           const chosen = known.find(entry => entry.id === model)
           const label = typeof chosen?.name === 'string' && chosen.name !== '' ? chosen.name : model
-          // A new model keeps the saved effort only when that model supports it.
-          const next = { enabled: true, provider, model, label }
+          // The model's own efforts, resolved here rather than taken from the
+          // browser; the requested level survives only if it is one of them.
+          let resolved = { efforts: [], defaultEffort: '' }
+          try {
+            resolved = await resolveEfforts(llm, provider, model)
+          } catch (error) {
+            ctx.logger?.warn?.(`dsh-advisor: effort lookup failed: ${error instanceof Error ? error.message : String(error)}`)
+          }
+          const requested = typeof body.effort === 'string' ? body.effort.trim() : ''
+          const keep = state.provider === provider && state.model === model ? state.effort : ''
+          const effort = requested !== '' && resolved.efforts.some(entry => entry.id === requested)
+            ? requested
+            : (keep !== '' && resolved.efforts.some(entry => entry.id === keep) ? keep : '')
+          const next = {
+            enabled: true,
+            provider,
+            model,
+            label,
+            effort,
+            efforts: resolved.efforts,
+            defaultEffort: resolved.defaultEffort,
+          }
           try {
             await writeState(statePath, next)
           } catch (error) {
@@ -1277,7 +1371,7 @@ export function apply(ctx, config = {}) {
         requestBody: 'buffered',
         fetch: async () => {
           await ready
-          const next = { enabled: false, provider: state.provider, model: state.model, label: state.label }
+          const next = { ...state, enabled: false }
           try {
             await writeState(statePath, next)
           } catch (error) {
