@@ -1,6 +1,6 @@
 {
   "name": "dsh-advisor",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "private": false,
   "description": "One session, two models: a stronger advisor model reviews the work of a cheaper main model, on demand or every few steps",
   "type": "module",
@@ -48,7 +48,7 @@
   "dsh": {
     "id": "advisor",
     "name": "Advisor",
-    "version": "2.4.0",
+    "version": "2.4.1",
     "permissions": "Registers the model-facing `advisor` tool, which sends the calling session's transcript to a second model the user picked, serves /api/dsh-advisor routes that read the available models and save that choice, and registers an /advisor command plus an automatic failure-triggered consultation.",
     "bundle": {
       "patch": "./cordis.patch.yml"

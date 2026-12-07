@@ -54,6 +54,7 @@
           hint: '顾问只在你或主模型主动询问时调用，不参与日常回复。',
           search: '搜索模型或 provider',
           empty: '没有可选的模型。',
+          loadFailed: '读不到顾问状态：{message}。插件可能没在运行，点右上角刷新重试。',
           loading: '读取中…',
           none: '这个环境没有可用的模型服务。',
           reload: '刷新列表',
@@ -75,6 +76,7 @@
           hint: 'The advisor is consulted only when the main model or you ask it, never for routine replies.',
           search: 'Search models or providers',
           empty: 'No selectable models.',
+          loadFailed: 'Could not read the advisor state: {message}. The plugin may not be running; use Reload above.',
           loading: 'Loading…',
           none: 'This environment has no model service.',
           reload: 'Reload list',
@@ -238,7 +240,14 @@
               })
             })
             .catch(function (error) {
-              setState({ loaded: true, busy: false, error: messageOf(error) })
+              // A failed read must stay retryable: leaving `loaded` false makes
+              // the next open ask again instead of caching an empty catalog.
+              setState({
+                loaded: false,
+                busy: false,
+                groups: [],
+                error: translate('loadFailed', { message: messageOf(error) }),
+              })
             })
         }
 
@@ -609,7 +618,7 @@
                 onClick: function () { setState({ pane: 'models', query: '' }) },
               }, '‹ ' + translate('effort'))
               : h('span', null, translate('title')),
-            snapshot.pane === 'models' && snapshot.loaded
+            snapshot.pane === 'models' && !snapshot.busy
               ? h('button', {
                 type: 'button',
                 className: 'adv-menu-reload',

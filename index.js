@@ -45,7 +45,7 @@ const NO_STORE = { 'cache-control': 'no-store' }
  * workspace, so asking the running process which build it loaded is the only
  * honest way to tell a fresh module from a cached one.
  */
-const BUILD_ID = '2.4.0'
+const BUILD_ID = '2.4.1'
 
 /** The empty choice: advisor exists but is not consulted. */
 const EMPTY_STATE = { enabled: false, provider: '', model: '', label: '', effort: '', efforts: [], defaultEffort: '' }
