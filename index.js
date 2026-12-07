@@ -45,7 +45,7 @@ const NO_STORE = { 'cache-control': 'no-store' }
  * workspace, so asking the running process which build it loaded is the only
  * honest way to tell a fresh module from a cached one.
  */
-const BUILD_ID = '2.4.1'
+const BUILD_ID = '2.5.0'
 
 /** The empty choice: advisor exists but is not consulted. */
 const EMPTY_STATE = { enabled: false, provider: '', model: '', label: '', effort: '', efforts: [], defaultEffort: '' }
@@ -1293,8 +1293,39 @@ export function apply(ctx, config = {}) {
     }
   })
 
-  const webServer = typeof ctx.get === 'function' ? ctx.get('webServer') : undefined
-  if (webServer !== undefined && webServer !== null && typeof webServer.register === 'function') {
+  /**
+   * Run a block once an optional service exists. Reading `ctx.get(name)` during
+   * apply is wrong: the service may be constructed later than this plugin.
+   * @param {string} name the service key.
+   * @param {(scope: any) => void} run the block, given a context that can reach it.
+   * @returns {void}
+   */
+  const wiring = { webServer: false, connection: false, inject: typeof ctx.inject === 'function' }
+
+  function whenService(name, run) {
+    const start = (scope) => {
+      try {
+        const service = typeof scope.get === 'function' ? scope.get(name) : scope[name]
+        if (service === undefined || service === null) return
+        run(scope, service)
+      } catch (error) {
+        ctx.logger?.warn?.(`dsh-advisor: ${name} wiring failed: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    if (typeof ctx.inject === 'function') {
+      try {
+        ctx.inject([name], start)
+        return
+      } catch (error) {
+        ctx.logger?.warn?.(`dsh-advisor: cannot wait for ${name}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    start(ctx)
+  }
+
+  whenService('webServer', (webScope, webServer) => {
+    if (typeof webServer.register !== 'function') return
+    wiring.webServer = true
     ctx.effect(() => webServer.register({
       kind: 'exact',
       path: '/advisor-info',
@@ -1333,21 +1364,77 @@ export function apply(ctx, config = {}) {
           consults: consultations.size,
           failureTriggers,
           preStepSeen,
+          wiring,
           catalogSample,
           tail: (() => { try { const ms = lastAgent?.session?.deriveMessages?.() ?? []; return ms.slice(-6).map(m => ({ role: m?.role, isError: m?.isError === true, kind: m?.source?.kind ?? null })) } catch { return [] } })(),
         }, { headers: { 'cache-control': 'no-store' } })
       },
     }), 'dsh-advisor: build info')
-  }
 
-  const connection = typeof ctx.get === 'function' ? ctx.get('connection') : undefined
-  const fetchApi = connection?.fetch
-  if (fetchApi === undefined || typeof fetchApi.register !== 'function') {
-    ctx.logger?.warn?.('dsh-advisor: connection.fetch is unavailable; the composer menu cannot read or save the choice')
-    return
-  }
+    // One real consultation against the saved route, so "can my advisor model
+    // actually answer" is a question with an answer instead of a guess.
+    ctx.effect(() => webServer.register({
+      kind: 'exact',
+      path: '/advisor-probe',
+      resource: async () => {
+        await ready
+        const llm = ctx.get('llm')
+        const startedAt = Date.now()
+        if (!state.enabled || state.provider === '' || state.model === '') {
+          return Response.json({ ok: false, error: '顾问未开启或没有选模型' }, { headers: { 'cache-control': 'no-store' } })
+        }
+        if (llm === undefined || llm === null || typeof llm.stream !== 'function') {
+          return Response.json({ ok: false, error: '没有可用的模型服务' }, { headers: { 'cache-control': 'no-store' } })
+        }
+        const effort = effectiveEffort(state, configuredEffort)
+        const controller = new AbortController()
+        try {
+          const answer = await askAdvisor({
+            llm,
+            provider: state.provider,
+            model: state.model,
+            prompt: 'Reply with the single word OK.',
+            system: 'You are a connectivity probe. Answer with one word.',
+            effort,
+            maxTokens: 32,
+            temperature: 0,
+            signal: combineSignals(undefined, timeoutMs, controller),
+            rounds: 0,
+          })
+          return Response.json({
+            ok: true,
+            provider: state.provider,
+            model: state.model,
+            effort,
+            ms: Date.now() - startedAt,
+            reply: answer.text.slice(0, 200),
+            toolCalls: answer.toolCalls,
+          }, { headers: { 'cache-control': 'no-store' } })
+        } catch (error) {
+          return Response.json({
+            ok: false,
+            provider: state.provider,
+            model: state.model,
+            effort,
+            ms: Date.now() - startedAt,
+            error: error instanceof Error ? error.message : String(error),
+          }, { headers: { 'cache-control': 'no-store' } })
+        } finally {
+          controller.abort(new Error('probe settled'))
+        }
+      },
+    }), 'dsh-advisor: probe route')
+  })
 
-  ctx.effect(() => {
+  whenService('connection', (connScope, connection) => {
+    wiring.connection = true
+    const fetchApi = connection?.fetch
+    if (fetchApi === undefined || typeof fetchApi.register !== 'function') {
+      ctx.logger?.warn?.('dsh-advisor: connection.fetch is unavailable; the composer menu cannot read or save the choice')
+      return
+    }
+
+    connScope.effect(() => {
     const disposers = [
       fetchApi.register({
         path: STATE_PATH,
@@ -1488,7 +1575,8 @@ export function apply(ctx, config = {}) {
         }
       }
     }
-  }, 'dsh-advisor: /api/dsh-advisor routes')
+    }, 'dsh-advisor: /api/dsh-advisor routes')
+  })
 
   ctx.logger?.info?.(`dsh-advisor: tool and routes ready (state ${statePath}${loaded ? '' : ', loading'})`)
 }
